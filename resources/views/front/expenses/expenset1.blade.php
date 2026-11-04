@@ -84,7 +84,9 @@
         {{-- Map --}}
         @if ($booking->type_reserve == 4 && $passengertype == 0)
             <!-- เฉพาะเมื่อ type_reserve == 4 -->
-            <div class="container mt-3 mb-3 mapsearch">
+            <div class="container mt-3 mb-3 mapsearch"
+                data-map-place-search-url="{{ route('map-places.search') }}"
+                data-map-place-save-url="{{ route('map-places.store') }}">
                 <h3>กรุณาเลือกสถานที่ต้นทางและปลายทางเพื่อคำนวณระยะทาง</h3>
                 @if (config('services.map_provider', 'google') === 'open')
                     <div class="mb-3">
@@ -97,12 +99,16 @@
                     <input id="origin" class="form-control" type="text"
                         placeholder="{{ config('services.map_provider', 'google') === 'open' ? 'ชื่อสถานที่ / Google Maps link / lat,lng' : 'ชื่อสถานที่' }}"
                         autocomplete="off">
+                    <div class="list-group mt-2 map-place-suggestions" data-map-place-suggestions="origin"
+                        role="listbox" aria-label="คำแนะนำสถานที่ต้นทาง" aria-live="polite" hidden></div>
                 </div>
                 <div class="mb-3">
                     <label for="destination">ปลายทาง</label>
                     <input id="destination" class="form-control" type="text"
                         placeholder="{{ config('services.map_provider', 'google') === 'open' ? 'ชื่อสถานที่ / Google Maps link / lat,lng' : 'ชื่อสถานที่' }}"
                         autocomplete="off">
+                    <div class="list-group mt-2 map-place-suggestions" data-map-place-suggestions="destination"
+                        role="listbox" aria-label="คำแนะนำสถานที่ปลายทาง" aria-live="polite" hidden></div>
                 </div>
                 <button type="button" onclick="calculateDistance(event)" class="btn btn-primary">คำนวณระยะทาง</button>
 

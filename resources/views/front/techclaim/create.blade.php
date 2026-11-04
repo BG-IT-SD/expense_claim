@@ -244,9 +244,9 @@
                 window.orsDirectionsUrl = "{{ route('ors.directions') }}";
             </script>
             <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-            <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/gmap.js', 'v' => '20261012_open_provider']) }}"></script>
+            <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/gmap.js', 'v' => '20261030_db_first_api_fallback']) }}"></script>
         @else
-            <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/gmap-google.js', 'v' => '20261028_place_fields']) }}"></script>
+            <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/gmap-google.js', 'v' => '20261030_db_first_api_fallback']) }}"></script>
             <script async
                 src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google_maps.key') }}&callback=initMap&libraries=places&v=weekly&language=th">
             </script>

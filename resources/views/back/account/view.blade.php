@@ -207,7 +207,7 @@
                                         @endforeach
 
                                         <tr class="table-warning fw-bold">
-                                            <td colspan="11">รวม</td>
+                                            <td colspan="10">รวม</td>
                                             <td>{{ number_format($sum_food, 2) }}
 
                                             </td>

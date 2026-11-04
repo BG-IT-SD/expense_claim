@@ -52,6 +52,9 @@ class OrsController extends Controller
                     'address' => $properties['formatted'] ?? '',
                     'lat' => (float) $coordinates[1],
                     'lng' => (float) $coordinates[0],
+                    'source' => 'geoapify',
+                    'attribution' => $properties['datasource']['attribution'] ?? '© OpenStreetMap contributors',
+                    'attribution_url' => $properties['datasource']['url'] ?? 'https://www.openstreetmap.org/copyright',
                 ];
             })
             ->filter(fn ($item) => !empty($item['label']))

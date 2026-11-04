@@ -36,6 +36,7 @@ use App\Http\Controllers\Front\HeadApprovedController;
 use App\Http\Controllers\Front\ProfileController;
 use App\Http\Controllers\Front\TechClaimController;
 use App\Http\Controllers\MapController;
+use App\Http\Controllers\MapPlaceController;
 use App\Http\Controllers\OrsController;
 use App\Http\Controllers\UpdatefuelController;
 use App\Models\Role;
@@ -99,6 +100,8 @@ Route::group(['middleware' => ['auth', 'remember.login']], function () {
 
     // Map
     Route::get('/map', [MapController::class, 'index']);
+    Route::get('/map-places/search', [MapPlaceController::class, 'search'])->name('map-places.search');
+    Route::post('/map-places', [MapPlaceController::class, 'store'])->name('map-places.store');
     Route::post('/calculate-distance', [MapController::class, 'calculateDistance'])->name('calculate.distance');
     Route::get('/ors/autocomplete', [OrsController::class, 'autocomplete'])->name('ors.autocomplete');
     Route::post('/ors/route-link', [OrsController::class, 'routeLink'])->name('ors.route-link');
