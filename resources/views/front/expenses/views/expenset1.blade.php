@@ -170,13 +170,19 @@
                         @endif
                     @else
                         @php
-                            $selectedReturnPlant = $plants->firstWhere('plantname', $expense->vbooking->locationbu);
+                            $selectedReturnPlant = ($expense->returnplant
+                                ? $plants->firstWhere('id', $expense->returnplant)
+                                : null)
+                                ?? \App\Models\Plant::forBookingDestination($expense->vbooking, $plants);
                         @endphp
                         <select id="returnplant2" name="returnplant2" class="form-control w-100 text-dark"
                             data-style="btn-default" tabindex="null" disabled>
+                            @if (!$selectedReturnPlant)
+                                <option value="" selected>{{ $expense->vbooking->location_name }}</option>
+                            @endif
                             @foreach ($plants as $plant)
                                 <option value="{{ $plant->id }}"
-                                    {{ $plant->plantname == $expense->vbooking->locationbu ? 'selected' : '' }}>
+                                    @selected($plant->id === $selectedReturnPlant?->id)>
                                     {{ $plant->display_name }}
                                 </option>
                             @endforeach

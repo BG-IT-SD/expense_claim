@@ -178,10 +178,6 @@ class ExpenseController extends Controller
         // MailHelper::SendMail('kamolwan.b@bgiglass.com', 'Subject from API', 'Some body text', 'dddd');
 
         $typegroup = 1;
-        $totalDistance = 0;
-        $startplant = "";
-        $endplant = "";
-        $PlantStart = $booking->bu;
         // $bu = Auth::user()->bu;
         $bu = $user->bu;
         $level = 1;
@@ -220,20 +216,13 @@ class ExpenseController extends Controller
             $selectedPlant = $plants->firstWhere('plantname', $booking->bu);
         }
 
-        // getDistance() currently resolves its rate by plants.plantname.
-        $PlantStart = $selectedPlant?->plantname ?? $booking->bu;
+        $selectedReturnPlant = Plant::forBookingDestination($booking, $plants);
+        $totalDistance = DistanceRate::kilometersBetween($selectedPlant?->id, $selectedReturnPlant?->id);
 
         // Databooking
         $departure_date = $booking->departure_date ? Carbon::parse("{$booking->departure_date} {$booking->departure_time}")->format('d/m/Y H:i') : null;
         $return_date = $booking->return_date ? Carbon::parse("{$booking->return_date} {$booking->return_time}")->format('d/m/Y H:i') : null;
 
-
-        if ($booking->locationid != 12) {
-            $startplant = $PlantStart;
-            $endplant = $booking->locationbu;
-            $totalDistance = $this->getDistance($startplant, $endplant);
-            // dd($totalDistance);
-        }
 
         // Food
         $groupplant = Groupplant::with([
@@ -479,7 +468,7 @@ class ExpenseController extends Controller
 
         if ($empid != "") {
             if ($typegroup == 1) {
-                return view('front.expenses.index', compact(['booking', 'empid', 'passengertype', 'empemail', 'empfullname', 'typegroup', 'plants', 'selectedPlant', 'ratefuels', 'travel_date', 'oilid', 'data_oil_price', 'price_used_date', 'rate_id', 'bath_per_km', 'data_message', 'departure_date', 'return_date', 'reasons', 'totalDistance', 'groupplant', 'Alldayfood', 'startDate', 'startTime', 'endDate', 'endTime', 'empLevel', 'headempid', 'headlevel', 'heademail', 'headname', 'approve_g', 'messageAlert', 'message_decode', 'specialApprovers','objectdata']));
+                return view('front.expenses.index', compact(['booking', 'empid', 'passengertype', 'empemail', 'empfullname', 'typegroup', 'plants', 'selectedPlant', 'selectedReturnPlant', 'ratefuels', 'travel_date', 'oilid', 'data_oil_price', 'price_used_date', 'rate_id', 'bath_per_km', 'data_message', 'departure_date', 'return_date', 'reasons', 'totalDistance', 'groupplant', 'Alldayfood', 'startDate', 'startTime', 'endDate', 'endTime', 'empLevel', 'headempid', 'headlevel', 'heademail', 'headname', 'approve_g', 'messageAlert', 'message_decode', 'specialApprovers','objectdata']));
             } else {
                 $message =  'ไม่ใช้ประเภทคนทั่วไป กลุ่ม พนักงานขับรถ หรือ ช่าง กรุณาติดต่อ Admin เพื่อทำการเบิก';
                 return view('front.expenses.error', compact('message'));
@@ -1063,23 +1052,6 @@ class ExpenseController extends Controller
             'Emailemp' => $data->EMAIL,
             'Nameemp' => $data->NAMFIRSTT . ' ' . $data->NAMLASTT,
         ]);
-    }
-
-    private function getDistance($startName, $endName)
-    {
-        return DistanceRate::where(function ($q) use ($startName, $endName) {
-            $q->whereHas('Startplant', function ($q2) use ($startName) {
-                $q2->where('plantname', $startName);
-            })->whereHas('Endplant', function ($q3) use ($endName) {
-                $q3->where('plantname', $endName);
-            });
-        })->orWhere(function ($q) use ($startName, $endName) {
-            $q->whereHas('Startplant', function ($q2) use ($endName) {
-                $q2->where('plantname', $endName);
-            })->whereHas('Endplant', function ($q3) use ($startName) {
-                $q3->where('plantname', $startName);
-            });
-        })->where('deleted', 0)->value('kilometer') ?? 0;
     }
 
     public function getHeadEmp($empid)

@@ -33,6 +33,22 @@ class DistanceRate extends Model
         return $this->belongsTo(Plant::class, 'endplant', 'id');
     }
 
+    public static function kilometersBetween(?int $startId, ?int $endId): float
+    {
+        if ($startId === null || $endId === null) {
+            return 0;
+        }
+
+        return (float) (static::where('deleted', 0)
+            ->where(function ($query) use ($startId, $endId) {
+                $query->where(['startplant' => $startId, 'endplant' => $endId])
+                    ->orWhere(function ($reverse) use ($startId, $endId) {
+                        $reverse->where(['startplant' => $endId, 'endplant' => $startId]);
+                    });
+            })
+            ->value('kilometer') ?? 0);
+    }
+
 
     public function CreatedBy()
     {

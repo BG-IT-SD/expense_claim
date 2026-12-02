@@ -208,14 +208,14 @@
                         @else
                         @endif
                     @else
-                        @php
-                            $selectedReturnPlant = $plants->firstWhere('plantname', $booking->locationbu);
-                        @endphp
                         <select id="returnplant2" name="returnplant2" class="form-control w-100 text-dark"
                             data-style="btn-default" tabindex="null" disabled>
+                            @if (!$selectedReturnPlant)
+                                <option value="" selected>{{ $booking->location_name }}</option>
+                            @endif
                             @foreach ($plants as $plant)
                                 <option value="{{ $plant->id }}"
-                                    {{ $plant->plantname == $booking->locationbu ? 'selected' : '' }}>
+                                    @selected($plant->id === $selectedReturnPlant?->id)>
                                     {{ $plant->display_name }}
                                 </option>
                             @endforeach
@@ -239,6 +239,7 @@
             </div>
         </div>
         <div class="col-sm-6">
+            <input type="hidden" id="totaldistancemax" name="totaldistancemax" value="{{ $totalDistance }}">
             @if ($booking->type_reserve == 1 || $booking->type_reserve == 3)
                 <div class="form-floating form-floating-outline">
                     <input type="text" id="totaldistance_text" name="totaldistance_text" class="form-control"
@@ -253,8 +254,6 @@
                         value="0" disabled>
                     <input type="hidden" id="totaldistance" name="totaldistance" class="form-control"
                         value="0">
-                    <input type="hidden" id="totaldistancemax" name="totaldistancemax" class="form-control"
-                        value="{{ $totalDistance }}">
                     <label for="totaldistance_text">ระยะทางไป-กลับ</label>
                 </div>
             @endif

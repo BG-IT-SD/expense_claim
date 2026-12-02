@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Support\Collection;
 
 class Plant extends Model
 {
@@ -29,6 +30,30 @@ class Plant extends Model
         }
 
         return $this->plantname;
+    }
+
+    public static function forBookingDestination(Model $booking, Collection $plants): ?self
+    {
+        $locationId = (int) $booking->locationid;
+        if ($locationId === 12) {
+            return null;
+        }
+
+        if ($locationId > 0) {
+            $code = trim((string) $booking->getConnection()
+                ->table('location')
+                ->where('id', $locationId)
+                ->value('expense_plant_code'));
+
+            if ($code !== '') {
+                $plant = $plants->firstWhere('plant_code', $code);
+                if ($plant) {
+                    return $plant;
+                }
+            }
+        }
+
+        return $plants->firstWhere('plantname', $booking->locationbu);
     }
 
 public function CreatedBy(){

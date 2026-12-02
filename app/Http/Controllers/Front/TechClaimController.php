@@ -329,9 +329,6 @@ class TechClaimController extends Controller
         $empfullname = trim(($person->NAMFIRSTT ?? '') . ' ' . ($person->NAMLASTT ?? ''));
 
         $typegroup   = 1;
-        $totalDistance = 0;
-        $startplant = "";
-        $endplant = "";
         $passengertype = 0;
         $rate_id = "";
         $bath_per_km = "";
@@ -397,7 +394,6 @@ class TechClaimController extends Controller
             $oilid = $oilPriceID;
         }
 
-        $PlantStart = $booking->bu;
         $bu        = BuEmp($empid); // อาจคืนค่า null ได้ แต่ไม่ทำให้พัง
 
         // ระดับพนักงาน
@@ -412,6 +408,10 @@ class TechClaimController extends Controller
 
         // Plant
         $plants = Plant::where('status', 1)->where('deleted', 0)->get();
+        $selectedPlant = $plants->firstWhere('plant_code', $booking->expense_plant_code ?? '')
+            ?? $plants->firstWhere('plantname', $booking->bu);
+        $selectedReturnPlant = Plant::forBookingDestination($booking, $plants);
+        $totalDistance = DistanceRate::kilometersBetween($selectedPlant?->id, $selectedReturnPlant?->id);
 
         // วันเวลาเดินทาง (กัน null)
         $departure_date = $booking->departure_date
@@ -422,12 +422,6 @@ class TechClaimController extends Controller
             : null;
 
         $reasons = ['อบรม', 'สัมมนา', 'ฝึกงาน', 'ติดตั้งเครื่องจักร', 'ลูกค้าร้องเรียน', 'พบลูกค้า', 'อื่นๆ'];
-
-        if ((int)$booking->locationid !== 12) {
-            $startplant = $PlantStart;
-            $endplant   = $booking->locationbu;
-            $totalDistance = $this->getDistance($startplant, $endplant);
-        }
 
         // กลุ่มมื้ออาหาร (ถ้า $bu หรือ level ไม่แมตช์ ผลจะเป็น null ได้)
         $groupplant = Groupplant::with(['plant', 'meal.group', 'meal'])
@@ -495,6 +489,8 @@ class TechClaimController extends Controller
             'empfullname',
             'typegroup',
             'plants',
+            'selectedPlant',
+            'selectedReturnPlant',
             'ratefuels',
             'departure_date',
             'return_date',
@@ -562,20 +558,4 @@ class TechClaimController extends Controller
         //
     }
 
-    private function getDistance($startName, $endName)
-    {
-        return DistanceRate::where(function ($q) use ($startName, $endName) {
-            $q->whereHas('Startplant', function ($q2) use ($startName) {
-                $q2->where('plantname', $startName);
-            })->whereHas('Endplant', function ($q3) use ($endName) {
-                $q3->where('plantname', $endName);
-            });
-        })->orWhere(function ($q) use ($startName, $endName) {
-            $q->whereHas('Startplant', function ($q2) use ($endName) {
-                $q2->where('plantname', $endName);
-            })->whereHas('Endplant', function ($q3) use ($startName) {
-                $q3->where('plantname', $startName);
-            });
-        })->where('deleted', 0)->value('kilometer') ?? 0;
-    }
 }
