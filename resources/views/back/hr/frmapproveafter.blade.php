@@ -5,8 +5,7 @@
          <div class="expense-summary-card mb-3 shadow-sm">
             <h4>เบิกเบี้ยเลี้ยง / อาหาร / ค่าเดินทาง</h4>
 
-            {{--  บรรทัดที่ 1 --}}
-            <div class="expense-summary-row">
+            <div class="expense-summary-grid">
                 <div class="expense-summary-item">
                     <strong>ชื่อ – สกุล:</strong>
                     <span>{{ optional($expense->userhr)->NAMFIRSTT . ' ' . optional($expense->userhr)->NAMLASTT ?? '-' }}</span>
@@ -21,10 +20,12 @@
                     <strong>ระดับ (Level):</strong>
                     <span>{{ optional($expense->userhr)->JOBGRADE_TITLE ?? '-' }}</span>
                 </div>
-            </div>
 
-            {{-- บรรทัดที่ 2 --}}
-            <div class="expense-summary-row">
+                <div class="expense-summary-item">
+                    <strong>สถานที่ทำงาน:</strong>
+                    <span>{{ optional($expense->userhr)->DESCUDT ?? '-' }}</span>
+                </div>
+
                 <div class="expense-summary-item">
                     <strong>เลขที่เอกสาร (Expense No.):</strong>
                     <span>{{ $expense->id ?? '-' }}</span>
@@ -265,17 +266,15 @@
             margin-bottom: 1rem;
         }
 
-        /* 🔹 ตารางข้อมูลสองบรรทัด */
-        .expense-summary-row {
-            display: flex;
-            flex-wrap: wrap;
-            margin-bottom: 0.25rem;
+        .expense-summary-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 0.625rem 1.25rem;
         }
 
         .expense-summary-item {
-            flex: 1 1 25%;
-            min-width: 220px;
-            margin-bottom: 0.5rem;
+            min-width: 0;
+            overflow-wrap: anywhere;
         }
 
         .expense-summary-item strong {
@@ -288,8 +287,8 @@
         }
 
         @media (max-width: 768px) {
-            .expense-summary-item {
-                flex: 1 1 100%;
+            .expense-summary-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
         }
     </style>
