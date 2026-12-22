@@ -1,15 +1,16 @@
 @php
     use Carbon\Carbon;
+    $reopenMode = ($filters['mode'] ?? '') === 'reopen';
 @endphp
 
 <table>
     <tr>
-        <td colspan="6" style="text-align:center;font-weight:bold;">
+        <td colspan="{{ $reopenMode ? 7 : 6 }}" style="text-align:center;font-weight:bold;">
             รายงาน Booking ที่ยังเบิกไม่ครบ
         </td>
     </tr>
     <tr>
-        <td colspan="6" style="text-align:center;">
+        <td colspan="{{ $reopenMode ? 7 : 6 }}" style="text-align:center;">
             ช่วงวันที่:
             {{ $filters['exdate'] ?? '-' }} ถึง {{ $filters['end_exdate'] ?? '-' }}
         </td>
@@ -27,6 +28,9 @@
             <th>EMPID (ที่ยังไม่เบิก)</th>
             <th>ROLE</th>
             <th>FULLNAME</th>
+            @if ($reopenMode)
+                <th>วันที่บันทึกใบจอง</th>
+            @endif
         </tr>
     </thead>
     <tbody>
@@ -38,6 +42,9 @@
                 <td style="text-align:center;">{{ $r['empid'] }}</td>
                 <td style="text-align:center;">{{ $r['role'] }}</td>
                 <td style="text-align:left;">{{ $r['fullname'] }}</td>
+                @if ($reopenMode)
+                    <td style="text-align:center;">{{ $r['saved_on'] }}</td>
+                @endif
             </tr>
         @endforeach
     </tbody>

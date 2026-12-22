@@ -23,6 +23,7 @@ use App\Models\Approve;
 use App\Models\Expense;
 use App\Models\ExpenseFile;
 use App\Models\ExpenseFood;
+use App\Models\ExpenseReopen;
 use App\Models\Fuelprice;
 use App\Models\FuelPrice91;
 use App\Models\Vbookingall;
@@ -32,9 +33,14 @@ use Illuminate\Support\Facades\Http;
 use App\Models\MessageAlert;
 use App\Models\Approvespecial;
 use App\Models\Objectdata;
+use App\Models\User;
+use App\Services\ExpenseReopening;
+use Illuminate\Validation\ValidationException;
 
 class ExpenseController extends Controller
 {
+    public function __construct(private ExpenseReopening $reopening) {}
+
     /**
      * Display a listing of the resource.
      */
@@ -48,49 +54,43 @@ class ExpenseController extends Controller
             ? ltrim($request->exid, 'EX')
             : null;
 
-        $booking = Vbooking::with([
-            'expense' => function ($q) use ($request, $empid) {
+        $normalBookings = Vbooking::with([
+            'expense' => function ($q) use ($empid) {
                 $q->where('empid', $empid)
                     ->where('status', 1)
                     ->where('deleted', 0)
                     ->with('latestApprove'); // include latest approve
             }
-        ])
-            ->when(
-                $request->filled('bookid'),
-                fn($q) =>
-                $q->where('id', $request->bookid)
-            )
-            ->when(
-                $request->filled('exdate'),
-                fn($q) =>
-                $q->whereDate('departure_date', '>=', $request->exdate)
-            )
-            ->when(
-                $request->filled('end_exdate'),
-                fn($q) =>
-                $q->whereDate('departure_date', '<=', $request->end_exdate)
-            )
+        ]);
+        $applyFilters = fn ($query) => $query
+            ->when($request->filled('bookid'), fn ($q) => $q->where('id', $request->bookid))
+            ->when($request->filled('exdate'), fn ($q) => $q->whereDate('departure_date', '>=', $request->exdate))
+            ->when($request->filled('end_exdate'), fn ($q) => $q->whereDate('departure_date', '<=', $request->end_exdate));
 
-            ->where(function ($q) use ($empid) {
-                $q->where('booking_emp_id', $empid)
-                    ->orWhere('passenger_empid', $empid);
-            })
-            ->get()
+        $bookings = $applyFilters($this->reopening->forEmployee($normalBookings, $empid))->get()
             ->unique('id')
             ->values();
 
-        //กรอง exid จาก expense
+        $grants = collect();
         if ($exid) {
-            $booking = $booking->filter(function ($b) use ($exid) {
-                return optional($b->expense)->id == $exid;
-            })->values();
+            $bookings = $bookings->filter(fn ($booking) => $booking->expense?->id == $exid)->values();
+        } else {
+            $grants = ExpenseReopen::where('empid', $empid)->whereNull('expense_id')
+                ->where('expires_at', '>', now())->get()->toBase()->keyBy('bookid');
+
+            if ($grants->isNotEmpty()) {
+                $claimed = $this->reopening->activeExpenses($empid)->whereIn('bookid', $grants->keys())->pluck('bookid');
+                $query = $this->reopening->forEmployee($this->reopening->eligibleBookings(), $empid)
+                    ->whereIn('id', $grants->keys()->diff($claimed));
+                $reopenedBookings = $applyFilters($query)->get()->unique('id')->values();
+                $grants = $grants->only($reopenedBookings->pluck('id')->all());
+
+                $reopenedBookings->each(fn (Vbookingall $booking) => $booking->setRelation('expense', null));
+                $bookings = $reopenedBookings->toBase()->concat($bookings)->unique('id')->values();
+            }
         }
 
-        // dd($booking);
-
-        // dd($booking[0]->expense->id ?? 'no expense');
-        return view('front.expenses.list', compact('booking'));
+        return view('front.expenses.list', compact('bookings', 'grants'));
     }
 
     public function history(Request $request)
@@ -137,35 +137,53 @@ class ExpenseController extends Controller
      */
     public function create($id)
     {
-        // $vhead = $this->getHeadEmp(66000510);
-        // dd($vhead) ;
-        // $booking = Vbooking::find($id);
-        // พยายามดึงจาก expense ก่อน
-        $expense = Expense::find($id);
-        // dd($expense);
+        $empid = (string) Auth::user()->empid;
+        $expense = $this->reopening->activeExpenses($empid)->find($id);
 
         if ($expense) {
-            // ดึง approve ล่าสุดของ exid นี้
-            $lastApprove = Approve::where('exid', $expense->id)->orderByDesc('id')->first();
-
-            // หากถูก reject ให้ใช้ Vbookingall
-            if ($lastApprove && $lastApprove->statusapprove == 2) {
-                $booking = Vbookingall::find($expense->bookid);
-            } else {
-                return redirect()->back()->with('error', 'สามารถเบิกอีกครั้งได้เฉพาะรายการที่ถูกปฏิเสธเท่านั้น');
-            }
-
-            $bookid = $expense->bookid;
+            $booking = $this->rejectedBooking($expense, $empid);
         } else {
-            // ยังไม่เคยเบิก → ใช้ Vbooking ปกติ
-            $bookid = $id;
-            $booking = Vbooking::find($bookid);
+            $booking = $this->reopening->forEmployee(Vbooking::query(), $empid)->find($id);
         }
 
         if (!$booking) {
-            return redirect()->back()->with('error', 'ไม่พบข้อมูลการจอง');
+            return redirect()->route('Expense.index')->with('error', 'ไม่พบรายการจองที่สามารถส่งเบิกได้');
         }
 
+        return $this->claimForm($booking, rejectedExpense: $expense);
+    }
+
+    public function createReopened(int $bookid)
+    {
+        $empid = (string) Auth::user()->empid;
+        $grant = ExpenseReopen::where('bookid', $bookid)->where('empid', $empid)->first();
+
+        try {
+            $booking = $this->reopening->bookingForGrant($grant, $bookid, $empid);
+        } catch (ValidationException $exception) {
+            return redirect()->route('Expense.index')->with('error', $exception->getMessage());
+        }
+
+        if ($this->reopening->activeExpenses($empid)->where('bookid', $bookid)->exists()) {
+            return redirect()->route('Expense.index')->with('error', 'คุณส่งเบิกรายการนี้แล้ว');
+        }
+
+        return $this->claimForm($booking, $grant);
+    }
+
+    private function rejectedBooking(Expense $expense, string $empid): ?Vbookingall
+    {
+        $approval = $expense->latestApprove;
+        if ($approval?->statusapprove != 2 || $approval->updated_at->lt(now()->subDays(30))
+            || hasReclaimedExpense($expense->bookid, $empid, $expense->id)) {
+            return null;
+        }
+
+        return $this->reopening->forEmployee(Vbookingall::query(), $empid)->find($expense->bookid);
+    }
+
+    private function claimForm(Vbooking|Vbookingall $booking, ?ExpenseReopen $grant = null, ?Expense $rejectedExpense = null)
+    {
         // dd($booking);
         // $empid = Auth::user()->empid;
         // $empemail = Auth::user()->email;
@@ -468,7 +486,7 @@ class ExpenseController extends Controller
 
         if ($empid != "") {
             if ($typegroup == 1) {
-                return view('front.expenses.index', compact(['booking', 'empid', 'passengertype', 'empemail', 'empfullname', 'typegroup', 'plants', 'selectedPlant', 'selectedReturnPlant', 'ratefuels', 'travel_date', 'oilid', 'data_oil_price', 'price_used_date', 'rate_id', 'bath_per_km', 'data_message', 'departure_date', 'return_date', 'reasons', 'totalDistance', 'groupplant', 'Alldayfood', 'startDate', 'startTime', 'endDate', 'endTime', 'empLevel', 'headempid', 'headlevel', 'heademail', 'headname', 'approve_g', 'messageAlert', 'message_decode', 'specialApprovers','objectdata']));
+                return view('front.expenses.index', compact(['booking', 'empid', 'passengertype', 'empemail', 'empfullname', 'typegroup', 'plants', 'selectedPlant', 'selectedReturnPlant', 'ratefuels', 'travel_date', 'oilid', 'data_oil_price', 'price_used_date', 'rate_id', 'bath_per_km', 'data_message', 'departure_date', 'return_date', 'reasons', 'totalDistance', 'groupplant', 'Alldayfood', 'startDate', 'startTime', 'endDate', 'endTime', 'empLevel', 'headempid', 'headlevel', 'heademail', 'headname', 'approve_g', 'messageAlert', 'message_decode', 'specialApprovers','objectdata', 'grant', 'rejectedExpense']));
             } else {
                 $message =  'ไม่ใช้ประเภทคนทั่วไป กลุ่ม พนักงานขับรถ หรือ ช่าง กรุณาติดต่อ Admin เพื่อทำการเบิก';
                 return view('front.expenses.error', compact('message'));
@@ -481,10 +499,73 @@ class ExpenseController extends Controller
      */
     public function store(Request $request)
     {
+        return $this->saveClaim($request, false);
+    }
+
+    public function storeTech(Request $request)
+    {
+        return $this->saveClaim($request, true);
+    }
+
+    private function authorizeStandardClaim(Request $request): ?ExpenseReopen
+    {
+        $empid = (string) $request->user()->empid;
+        $bookid = (int) $request->bookid;
+
+        if ($request->empid !== $empid) {
+            throw ValidationException::withMessages(['empid' => 'คุณไม่มีสิทธิ์ส่งเบิกแทนพนักงานรายนี้']);
+        }
+
+        // Serialize HR grants and standard claims for the same employee.
+        $employee = User::on('mysql')->where('status', 1)->where('deleted', 0)
+            ->lockForUpdate()->find($request->user()->id);
+        if (!$employee || GroupSpecial::where('empid', $empid)->exists()) {
+            throw ValidationException::withMessages(['empid' => 'บัญชีพนักงานนี้ไม่สามารถส่งเบิกได้']);
+        }
+        $active = $this->reopening->activeExpenses($empid)->where('bookid', $bookid);
+
+        if ($request->filled('rejected_expense_id')) {
+            $rejected = (clone $active)->find($request->rejected_expense_id);
+            if (!$rejected || !$this->rejectedBooking($rejected, $empid)) {
+                throw ValidationException::withMessages(['bookid' => 'รายการนี้ไม่สามารถส่งเบิกอีกครั้งได้']);
+            }
+
+            return null;
+        }
+
+        if ($active->exists()) {
+            throw ValidationException::withMessages(['bookid' => 'คุณส่งเบิกรายการนี้แล้ว']);
+        }
+
+        $grant = ExpenseReopen::where('bookid', $bookid)->where('empid', $empid)->first();
+        $normalBooking = $this->reopening->forEmployee(Vbooking::query(), $empid)->whereKey($bookid)->exists();
+
+        if ($request->filled('reopen_id') || !$normalBooking) {
+            if ($request->filled('reopen_id') && (string) $grant?->id !== (string) $request->reopen_id) {
+                throw ValidationException::withMessages(['bookid' => 'ไม่พบสิทธิ์เรียกคืนสำหรับใบจองและพนักงานรายนี้']);
+            }
+
+            $this->reopening->bookingForGrant($grant, $bookid, $empid);
+
+            return $grant;
+        }
+
+        if ($grant && $grant->expense_id === null && $grant->expires_at->gt(now())
+            && $this->reopening->forEmployee($this->reopening->eligibleBookings(), $empid)->whereKey($bookid)->exists()) {
+            return $grant;
+        }
+
+        return null;
+    }
+
+    private function saveClaim(Request $request, bool $isTech)
+    {
         $request->validate([
-            'bookid' => 'required',
-            'empid' => 'required',
-            'extype' => 'required',
+            'bookid' => 'required|integer|min:1',
+            'empid' => 'required|string|max:20',
+            'extype' => $isTech ? 'required|in:1,2,3' : 'required|in:1',
+            'reopen_id' => 'nullable|integer|min:1|prohibits:rejected_expense_id',
+            'rejected_expense_id' => 'nullable|string|max:20',
             'returntime' => 'required',
             'departuretime' => 'required',
             'totaldistance' => 'required',
@@ -497,6 +578,16 @@ class ExpenseController extends Controller
             'files.*' => 'sometimes|file|max:5120|mimes:jpg,jpeg,png,pdf',
 
         ]);
+
+        if ($isTech) {
+            $specialEmployee = GroupSpecial::where('empid', $request->empid)->where('deleted', 0)->first();
+            $expenseType = in_array((int) $specialEmployee?->typeid, [1, 2], true) ? 2 : 3;
+
+            if (!$specialEmployee || (int) $request->extype !== $expenseType
+                || !$this->reopening->forEmployee(Vbookingall::query(), $request->empid)->whereKey($request->bookid)->exists()) {
+                throw ValidationException::withMessages(['bookid' => 'ไม่พบรายการจองสำหรับพนักงานช่างรายนี้']);
+            }
+        }
 
         $typeapp = 1;
         $fullname = Auth::user()->fullname;
@@ -515,8 +606,10 @@ class ExpenseController extends Controller
             $fullname = Auth::user()->fullname;
         }
 
+        $connection = DB::connection('mysql');
         try {
-            DB::beginTransaction();
+            $connection->beginTransaction();
+            $grant = $isTech ? null : $this->authorizeStandardClaim($request);
 
             $todayPrefix = Carbon::now()->format('Ymd');
 
@@ -637,8 +730,28 @@ class ExpenseController extends Controller
                 }
             }
 
-            DB::commit();
+            if ($grant) {
+                $grant->expense()->associate($expense);
+                $grant->save();
+            }
 
+            $connection->commit();
+        } catch (ValidationException $exception) {
+            $connection->rollBack();
+
+            throw $exception;
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            report($exception);
+
+            return response()->json([
+                'status' => 500,
+                'message' => 'เกิดข้อผิดพลาดระหว่างการบันทึกข้อมูล',
+                'class' => 'error'
+            ], 500);
+        }
+
+        try {
             MailHelper::sendExternalMail(
                 $request->head_email,
                 'อนุมัติการเบิกเบี้ยเลี้ยง',
@@ -656,23 +769,16 @@ class ExpenseController extends Controller
                 'files' => ExpenseFile::where('exid', $expense->id)->get()->toArray(),
             ]);
             logAction('add', 'Expense', 'บันทึกการเบิก EX' . $expense->id, $json);
-
-            return response()->json([
-                'status' => 200,
-                'message' => 'บันทึกข้อมูลเรียบร้อยแล้ว',
-                'expense_id' => $expense->id,
-                'class' => 'success'
-            ]);
-        } catch (\Exception $e) {
-            DB::rollBack();
-
-            return response()->json([
-                'status' => 500,
-                'message' => 'เกิดข้อผิดพลาดระหว่างการบันทึกข้อมูล',
-                'error' => $e->getMessage(),
-                'class' => 'error'
-            ], 500);
+        } catch (\Throwable $exception) {
+            report($exception);
         }
+
+        return response()->json([
+            'status' => 200,
+            'message' => 'บันทึกข้อมูลเรียบร้อยแล้ว',
+            'expense_id' => $expense->id,
+            'class' => 'success'
+        ]);
     }
 
     public function upload(Request $request)
@@ -847,13 +953,14 @@ class ExpenseController extends Controller
                 'status' => 0,
             ]);
 
-            // ยกเลิก Approve ทุก exid เดียวกัน
-            Approve::where('exid', $expense->id)->update([
-                'statusapprove' => 99,
-                'remark' => 'รายการถูกยกเลิกโดยผู้ใช้',
-                'status' => 0,
-                'deleted' => 1,
-            ]);
+            Approve::where('exid', $expense->id)
+                ->where('statusapprove', '!=', Approve::STATUS_REASSIGNED)
+                ->update([
+                    'statusapprove' => 99,
+                    'remark' => 'รายการถูกยกเลิกโดยผู้ใช้',
+                    'status' => 0,
+                    'deleted' => 1,
+                ]);
 
             #log
             $json  = "";

@@ -1,6 +1,21 @@
 @extends('layouts.template')
+@php
+    $pendingHead = $approvals->last();
+    if ($isView != 0 || !$pendingHead?->isPendingHeadFor($expense)) {
+        $pendingHead = null;
+    }
+@endphp
 @section('content')
     <div class="container-xxl flex-grow-1 container-p-y">
+        @if (session('head_approval_success'))
+            <div class="alert alert-success" role="status">{{ session('head_approval_success') }}</div>
+        @elseif (session('head_approval_warning'))
+            <div class="alert alert-warning" role="alert">{{ session('head_approval_warning') }}</div>
+        @elseif ($errors->hasAny(['approval_id', 'current_empid', 'approver_empid', 'reason']))
+            <div class="alert alert-danger" role="alert">
+                {{ $errors->first('approver_empid') ?: ($errors->first('reason') ?: 'ข้อมูลรายการอนุมัติไม่ถูกต้อง') }}
+            </div>
+        @endif
         {{-- <h4 class="py-3 mb-4 bg-secondary"><span class="text-muted fw-light ">Form/</span> เบิกเบี้ยงเลี้ยง/อาหาร/ค่าเดินทาง</h4> --}}
         <div class="expense-summary-card mb-3 shadow-sm">
             <h4>เบิกเบี้ยเลี้ยง / อาหาร / ค่าเดินทาง</h4>
@@ -140,6 +155,48 @@
         </div>
         <hr class="container-m-nx mb-5">
 
+        @if ($pendingHead)
+            @if ((string) $pendingHead->emailstatus === '0')
+                <form id="resend-head-approval" method="POST"
+                    action="{{ route('HR.headApprovers.resend', $expense) }}">
+                    @csrf
+                    <input type="hidden" name="approval_id" value="{{ $pendingHead->id }}">
+                    <input type="hidden" name="current_empid" value="{{ $pendingHead->empid }}">
+                </form>
+            @endif
+
+            <div class="modal fade" id="change-head-approver" tabindex="-1"
+                aria-labelledby="change-head-approver-title" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <form class="modal-content" method="POST" action="{{ route('HR.headApprovers.update', $expense) }}">
+                        @csrf
+                        <input type="hidden" name="approval_id" value="{{ $pendingHead->id }}">
+                        <input type="hidden" name="current_empid" value="{{ $pendingHead->empid }}">
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="change-head-approver-title">เปลี่ยนผู้อนุมัติ</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="ปิด"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p>ผู้อนุมัติปัจจุบัน {{ $pendingHead->approvename }}</p>
+                            <div class="mb-3">
+                                <label class="form-label" for="new-head-approver">ผู้อนุมัติใหม่</label>
+                                <select class="form-select" id="new-head-approver" name="approver_empid" required
+                                    data-search-url="{{ route('HR.headApprovers.search') }}">
+                                    <option value=""></option>
+                                </select>
+                            </div>
+                            <label class="form-label" for="head-approval-reason">เหตุผลที่เปลี่ยน</label>
+                            <textarea class="form-control" id="head-approval-reason" name="reason" rows="3"
+                                maxlength="255" required>{{ old('reason') }}</textarea>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">ยกเลิก</button>
+                            <button type="submit" class="btn btn-primary">บันทึกและส่งอีเมล</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
     </div>
     </div>
     {{-- @include('front.expenses.modal') --}}
@@ -334,4 +391,30 @@
 
     <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/expense.js']) }}"></script>
     <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/multi-step-view.js']) }}"></script>
+    @if ($pendingHead)
+        <script>
+            $(function () {
+                const modal = $('#change-head-approver');
+                const approver = $('#new-head-approver');
+
+                approver.select2({
+                    dropdownParent: modal,
+                    width: '100%',
+                    placeholder: 'ค้นหาด้วยชื่อ รหัสพนักงาน หรืออีเมล',
+                    ajax: {
+                        url: approver.data('search-url'),
+                        dataType: 'json',
+                        delay: 250,
+                        data: function (params) {
+                            return { q: params.term };
+                        }
+                    }
+                });
+
+                modal.find('form').add('#resend-head-approval').on('submit', function () {
+                    $(this.elements).filter(':submit').prop('disabled', true);
+                });
+            });
+        </script>
+    @endif
 @endsection

@@ -114,7 +114,7 @@
         });
 
         $.ajax({
-          url: '/Expense/Save',
+          url: form.action,
           type: 'POST',
           data: formData,
           processData: false,

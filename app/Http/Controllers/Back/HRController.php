@@ -12,6 +12,7 @@ use Carbon\CarbonPeriod;
 use Illuminate\Support\Facades\Mail;
 use App\Mail\ApproveNotification;
 use App\Mail\TestMail;
+use App\Models\ActivityLog;
 use App\Models\Approve;
 use App\Models\ApproveStaff;
 use App\Models\Exgroup;
@@ -698,7 +699,8 @@ class HRController extends Controller
         }
 
 
-        return view('back.hr.frmapprovegrp', compact(['expense', 'empid', 'passengertype', 'reasons', 'departure_date', 'return_date', 'plants', 'ratefuels', 'Alldayfood', 'expenseFoods', 'groupplant', 'approvals', 'files', 'isView', 'startDate', 'endDate', 'startTime', 'endTime', 'bu', 'finalHEmail', 'finalHName', 'finalId', 'finalHEmailNext', 'finalHNameNext', 'finalIdNext']));
+        return view('back.hr.frmapprovegrp', compact(['expense', 'empid', 'passengertype', 'reasons', 'departure_date', 'return_date', 'plants', 'ratefuels', 'Alldayfood', 'expenseFoods', 'groupplant', 'approvals', 'files', 'isView', 'startDate', 'endDate', 'startTime', 'endTime', 'bu', 'finalHEmail', 'finalHName', 'finalId', 'finalHEmailNext', 'finalHNameNext', 'finalIdNext']))
+            ->with('headApprovalHistory', ActivityLog::headApproverChangesFor($expense->id));
     }
 
     public function editapprove($id, $type = null, $approve = null)
@@ -818,7 +820,8 @@ class HRController extends Controller
             }
         }
 
-        return view('back.hr.frmapproveafter', compact(['expense', 'empid', 'passengertype', 'reasons', 'approve', 'departure_date', 'return_date', 'plants', 'ratefuels', 'Alldayfood', 'expenseFoods', 'groupplant', 'approvals', 'files', 'isView', 'startDate', 'endDate', 'startTime', 'endTime', 'bu', 'finalHEmail', 'finalHName', 'finalId', 'finalHEmailNext', 'finalHNameNext', 'finalIdNext']));
+        return view('back.hr.frmapproveafter', compact(['expense', 'empid', 'passengertype', 'reasons', 'approve', 'departure_date', 'return_date', 'plants', 'ratefuels', 'Alldayfood', 'expenseFoods', 'groupplant', 'approvals', 'files', 'isView', 'startDate', 'endDate', 'startTime', 'endTime', 'bu', 'finalHEmail', 'finalHName', 'finalId', 'finalHEmailNext', 'finalHNameNext', 'finalIdNext']))
+            ->with('headApprovalHistory', ActivityLog::headApproverChangesFor($expense->id));
     }
 
     /**

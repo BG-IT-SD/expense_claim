@@ -6,17 +6,23 @@ use App\Exports\BookingUnclaimedExport;
 use App\Exports\ReportHRExport;
 use App\Http\Controllers\Controller;
 use App\Models\Expense;
+use App\Models\ExpenseReopen;
 use App\Models\GroupSpecial;
 use App\Models\Plant;
 use App\Models\User;
 use App\Models\Vbookingall;
+use App\Services\ExpenseReopening;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Facades\Excel;
 
 
 class ReportHRController extends Controller
 {
+    public function __construct(private ExpenseReopening $reopening) {}
+
     public function index(Request $request)
     {
         $plants = Plant::where('status', 1)->where('deleted', 0)->get();
@@ -494,6 +500,7 @@ class ReportHRController extends Controller
 
         $bookings = Vbookingall::query()
             ->whereBetween('return_date', [$startDate, $endDate])
+            ->when($request->filled('bookid'), fn ($query) => $query->where('id', $request->input('bookid')))
             ->select([
                 'id',
                 'passenger_empid',
@@ -621,13 +628,66 @@ class ReportHRController extends Controller
 
     public function reportover(Request $request)
     {
-        // statusList ตัวอย่าง (ปรับได้)
         $statusList = [
-            'passenger' => 'Passenger ยังไม่เบิก',
-            'booked_by' => 'Booked by ยังไม่เบิก',
+            'passenger' => 'ผู้โดยสาร',
+            'booked_by' => 'ผู้จอง',
         ];
 
-        return view('back.hr.report.reporthrover', compact('statusList'));
+        $reopenMode = $request->query('mode') === 'reopen';
+        $firstSavedOn = today()->subDays(ExpenseReopening::LAST_DAY)->toDateString();
+        $lastSavedOn = today()->subDays(ExpenseReopening::FIRST_DAY)->toDateString();
+
+        return view('back.hr.report.reporthrover', compact('statusList', 'reopenMode', 'firstSavedOn', 'lastSavedOn'));
+    }
+
+    private function reopenCandidates(Request $request)
+    {
+        $filters = $request->validate([
+            'exdate' => ['nullable', 'date_format:Y-m-d'],
+            'end_exdate' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $bookings = $this->reopening->eligibleBookings()
+            ->when($request->filled('bookid'), fn ($query) => $query->where('id', $request->input('bookid')))
+            ->when($filters['exdate'] ?? null, fn ($query, $date) => $query->where('date_booking', '>=', $date))
+            ->when($filters['end_exdate'] ?? null, fn ($query, $date) => $query->where('date_booking', '<', Carbon::parse($date)->addDay()->toDateString()))
+            ->orderByDesc('date_booking')
+            ->get(['id', 'passenger_empid', 'booked_by', 'booking_name', 'date_booking', 'return_date']);
+
+        $pairs = $bookings->flatMap(function (Vbookingall $booking) {
+            return collect(['booked_by' => $booking->booked_by, 'passenger' => $booking->passenger_empid])
+                ->filter()
+                ->map(fn ($empid, $role) => [
+                    'booking_id' => $booking->id,
+                    'booker_empid' => $booking->booked_by ? (string) $booking->booked_by : null,
+                    'booker_name' => trim((string) $booking->booking_name) ?: null,
+                    'empid' => (string) $empid,
+                    'role' => $role,
+                    'saved_on' => Carbon::parse($booking->date_booking)->toDateString(),
+                    'datetime_book' => $booking->return_date,
+                ])->values();
+        })->unique(fn ($pair) => $pair['booking_id'] . '|' . $pair['empid']);
+
+        if ($pairs->isEmpty()) {
+            return collect();
+        }
+
+        $empids = $pairs->pluck('empid')->unique();
+        $specialEmployees = GroupSpecial::whereIn('empid', $empids)->pluck('empid');
+        $employeeNames = User::whereIn('empid', $empids->diff($specialEmployees))
+            ->where('status', 1)->where('deleted', 0)->pluck('fullname', 'empid');
+        $claimed = Expense::whereIn('bookid', $bookings->pluck('id')->unique())
+            ->whereIn('empid', $employeeNames->keys())
+            ->where('status', 1)->where('deleted', 0)
+            ->get(['bookid', 'empid'])->keyBy(fn (Expense $expense) => $expense->bookid . '|' . $expense->empid);
+
+        return $pairs->filter(fn ($pair) => $employeeNames->has($pair['empid'])
+                && !$claimed->has($pair['booking_id'] . '|' . $pair['empid']))
+            ->map(fn ($pair) => $pair + [
+                'fullname' => $employeeNames->get($pair['empid']),
+                'booker_claimed' => $claimed->has($pair['booking_id'] . '|' . $pair['booker_empid']),
+            ])
+            ->values();
     }
 
     /**
@@ -635,42 +695,130 @@ class ReportHRController extends Controller
      */
     public function overdata(Request $request)
     {
-        $draw   = (int) $request->input('draw', 1);
-        $start  = (int) $request->input('start', 0);
-        $length = (int) $request->input('length', 10);
+        $request->validate(['bookid' => ['nullable', 'integer', 'min:1', 'max:2147483647']]);
+        $draw = (int) $request->input('draw', 1);
+        $start = max(0, (int) $request->input('start', 0));
+        $length = min(100, max(1, (int) $request->input('length', 10)));
 
-        $rows = $this->buildUnclaimedRows($request);
+        $reopenMode = $request->query('mode') === 'reopen';
+        $rows = $reopenMode
+            ? $this->reopenCandidates($request)->groupBy('booking_id')
+                ->when($request->filled('status'), fn ($bookings) => $bookings->filter(
+                    fn ($employees) => $employees->contains('role', $request->input('status'))
+                ))->values()
+            : $this->buildUnclaimedRows($request);
 
-        $recordsTotal = $rows->count();
-        $recordsFiltered = $recordsTotal;
-
-        // paginate แบบ collection
         $page = $rows->slice($start, $length)->values();
-
-        // format ให้ตรง columns
-        $data = [];
-        foreach ($page as $i => $r) {
-            $data[] = [
-                'DT_RowIndex'    => $start + $i + 1,
-                'booking_id'     => $r['booking_id'],
-                'datetime_book'  => $r['datetime_book'],
-                'empid'          => $r['empid'],
-                'fullname'       => $r['fullname'],
-                'role'           => $r['role'],
-            ];
-        }
+        $data = $reopenMode ? $this->reopenBookingRows($page) : $page->map(fn ($row, $index) => [
+            'DT_RowIndex' => $start + $index + 1,
+            'booking_id' => $row['booking_id'],
+            'datetime_book' => $row['datetime_book'],
+            'empid' => $row['empid'],
+            'fullname' => $row['fullname'],
+            'role' => $row['role'],
+        ]);
 
         return response()->json([
             'draw' => $draw,
-            'recordsTotal' => $recordsTotal,
-            'recordsFiltered' => $recordsFiltered,
+            'recordsTotal' => $rows->count(),
+            'recordsFiltered' => $rows->count(),
             'data' => $data,
         ]);
     }
 
+    private function reopenBookingRows(Collection $bookings): Collection
+    {
+        $pairs = $bookings->flatten(1);
+        $grants = ExpenseReopen::whereIn('bookid', $pairs->pluck('booking_id')->unique())
+            ->whereIn('empid', $pairs->pluck('empid')->unique())->get()
+            ->keyBy(fn (ExpenseReopen $grant) => $grant->bookid . '|' . $grant->empid);
+        $bookerAccounts = User::whereIn('empid', $pairs->pluck('booker_empid')->filter()->unique())
+            ->pluck('fullname', 'empid');
+
+        return $bookings->map(function ($employees) use ($grants, $bookerAccounts) {
+            $booking = $employees->first();
+            $employees = $employees->map(function ($employee) use ($grants) {
+                $grant = $grants->get($employee['booking_id'] . '|' . $employee['empid']);
+
+                return [
+                    'empid' => $employee['empid'],
+                    'fullname' => $employee['fullname'],
+                    'role' => $employee['role'],
+                    'status' => $grant?->expense_id !== null ? 'used' : ($grant ? 'opened' : 'available'),
+                    'grant_id' => $grant && $grant->expense_id === null ? $grant->id : null,
+                    'last_claim_day' => $grant?->expires_at->subDay()->toDateString(),
+                ];
+            })->values();
+
+            $recipientCount = $employees->count();
+            $bookerEmpid = $booking['booker_empid'];
+            if (!$employees->contains('role', 'booked_by') && ($bookerEmpid !== null || $booking['booker_name'] !== null)) {
+                $employees->prepend([
+                    'empid' => $bookerEmpid,
+                    'fullname' => $booking['booker_name'] ?? $bookerAccounts->get($bookerEmpid) ?? '–',
+                    'role' => 'booked_by',
+                    'status' => match (true) {
+                        $bookerEmpid === null || !$bookerAccounts->has($bookerEmpid) => 'unregistered',
+                        $booking['booker_claimed'] => 'submitted',
+                        default => 'unavailable',
+                    },
+                    'grant_id' => null,
+                    'last_claim_day' => null,
+                ]);
+            }
+
+            return [
+                'booking_id' => $booking['booking_id'],
+                'booker_name' => $booking['booker_name'],
+                'saved_on' => $booking['saved_on'],
+                'datetime_book' => $booking['datetime_book'],
+                'last_claim_day' => Carbon::parse($booking['saved_on'])->addDays(ExpenseReopening::LAST_DAY)->toDateString(),
+                'available_count' => $employees->where('status', 'available')->count(),
+                'recipient_count' => $recipientCount,
+                'employees' => $employees,
+            ];
+        });
+    }
+
+    public function reopen(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'bookid' => ['required', 'integer', 'min:1', 'max:2147483647'],
+            'empids' => ['required_without:empid', 'prohibits:empid', 'array', 'list', 'min:1'],
+            'empids.*' => ['required', 'string', 'max:20', 'distinct:ignore_case'],
+            'empid' => ['required_without:empids', 'string', 'max:20'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $grants = $this->reopening->grantForEmployees(
+            (int) $validated['bookid'], $validated['empids'] ?? [$validated['empid']], $request->user(), $validated['reason'] ?? null
+        );
+
+        return response()->json([
+            'message' => 'เปิดสิทธิ์เบิกให้พนักงาน ' . $grants->count() . ' คนแล้ว',
+            'last_claim_day' => $grants->min(fn (ExpenseReopen $grant) => $grant->expires_at->subDay()->toDateString()),
+        ]);
+    }
+
+    public function revokeReopen(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'bookid' => ['required', 'integer', 'min:1', 'max:2147483647'],
+            'empid' => ['required', 'string', 'max:20'],
+            'grant_id' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $this->reopening->revokeGrant((int) $validated['bookid'], $validated['empid'], (int) $validated['grant_id']);
+
+        return response()->json(['message' => 'ยกเลิกสิทธิ์เบิกเรียบร้อยแล้ว']);
+    }
+
     public function overexport(Request $request)
     {
-        $rows = $this->buildUnclaimedRows($request);
+        $request->validate(['bookid' => ['nullable', 'integer', 'min:1', 'max:2147483647']]);
+        $rows = $request->query('mode') === 'reopen'
+            ? $this->reopenCandidates($request)->when($request->filled('status'), fn ($rows) => $rows->where('role', $request->input('status')))
+            : $this->buildUnclaimedRows($request);
 
         $fileName = 'HR_Unclaimed_Booking_' . now()->format('Y-m-d_His') . '.xlsx';
 

@@ -6,6 +6,7 @@ use App\Helpers\MailHelper;
 use App\Http\Controllers\Controller;
 use App\Models\Approve;
 use App\Models\Exgroup;
+use App\Services\ExpenseApprovalMail;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -13,6 +14,10 @@ use RuntimeException;
 
 class ResendMailController extends Controller
 {
+    public function __construct(private ExpenseApprovalMail $expenseApprovalMail)
+    {
+    }
+
     public function showForm()
     {
         $approvals = Approve::query()
@@ -33,7 +38,7 @@ class ResendMailController extends Controller
                 'document' => $approve->exgroup
                     ? 'EXGROUP-'.$approve->exgroup
                     : 'EX'.$approve->exid,
-                'requester' => $this->requesterName($approve),
+                'requester' => $this->expenseApprovalMail->requesterName($approve),
                 'approver' => $approve->approvename ?: '-',
                 'email' => $approve->email,
                 'preview_url' => route('tools.resendMail.preview', $approve->id),
@@ -58,7 +63,7 @@ class ResendMailController extends Controller
         $token = $approval->login_token ?: 'preview';
         $mail = $approval->exgroup
             ? $this->groupMailPayload($approval, $token)
-            : $this->expenseMailPayload($approval, $token);
+            : $this->expenseApprovalMail->payload($approval, $token);
 
         return response()->view($mail['view'], $mail['data']);
     }
@@ -104,12 +109,30 @@ class ResendMailController extends Controller
                 $this->sendGroupMail($approve, $token);
                 $document = 'EXGROUP-'.$approve->exgroup;
             } else {
-                $approve->update([
-                    'login_token' => $token,
-                    'token_expires_at' => now()->addDays(30),
-                ]);
+                $approve->getConnection()->transaction(function () use ($approve, $token) {
+                    $current = Approve::query()
+                        ->whereKey($approve->id)
+                        ->where('login_token', $approve->login_token)
+                        ->where('empid', $approve->empid)
+                        ->where('statusapprove', 0)
+                        ->where('status', 1)
+                        ->where('deleted', 0)
+                        ->lockForUpdate()
+                        ->first();
 
-                $this->sendExpenseMail($approve, $token);
+                    if (!$current) {
+                        throw new RuntimeException('รายการอนุมัติมีการเปลี่ยนแปลง กรุณาเลือกรายการใหม่');
+                    }
+
+                    $current->update([
+                        'login_token' => $token,
+                        'token_expires_at' => now()->addDays(30),
+                    ]);
+                });
+
+                $this->expenseApprovalMail->send($approve, $token);
+                Approve::query()->whereKey($approve->id)->where('login_token', $token)
+                    ->where('emailstatus', 0)->update(['emailstatus' => 1]);
                 $document = 'EX'.$approve->exid;
             }
 
@@ -126,22 +149,6 @@ class ResendMailController extends Controller
         return back()->with('success', 'ส่งอีเมลอนุมัติซ้ำ '.$document.' ไปยัง '.$approve->email.' สำเร็จแล้ว');
     }
 
-    private function sendExpenseMail(Approve $approve, string $token): void
-    {
-        $mail = $this->expenseMailPayload($approve, $token);
-        $response = MailHelper::sendExternalMail(
-            $approve->email,
-            $mail['subject'],
-            $mail['view'],
-            $mail['data'],
-            $mail['from']
-        );
-
-        if ($response === false) {
-            throw new RuntimeException('บริการส่งอีเมลไม่ตอบกลับ');
-        }
-    }
-
     private function sendGroupMail(Approve $approve, string $token): void
     {
         $mail = $this->groupMailPayload($approve, $token);
@@ -156,23 +163,6 @@ class ResendMailController extends Controller
         if ($response === false) {
             throw new RuntimeException('บริการส่งอีเมลไม่ตอบกลับ');
         }
-    }
-
-    private function expenseMailPayload(Approve $approve, string $token): array
-    {
-        return [
-            'subject' => 'อนุมัติการเบิกเบี้ยเลี้ยง',
-            'view' => 'mails.exapprove',
-            'data' => [
-                'type' => 1,
-                'title' => 'แจ้งเตือนการอนุมัติการเบิกเบี้ยเลี้ยง',
-                'name' => $approve->approvename ?: '-',
-                'full_name' => $this->requesterName($approve),
-                'departuredate' => $this->departureDate($approve),
-                'link' => route('approve.magic.login', ['token' => $token]),
-            ],
-            'from' => 'Expense Claim System EX'.$approve->exid,
-        ];
     }
 
     private function groupMailPayload(Approve $approve, string $token): array
@@ -201,39 +191,5 @@ class ResendMailController extends Controller
             ],
             'from' => 'รายการขออนุมัติกลุ่ม EXGROUP-'.$group->id.' วันที่ '.$groupDate,
         ];
-    }
-
-    private function requesterName(Approve $approve): string
-    {
-        $expense = $approve->expense;
-
-        if (!$expense) {
-            return '-';
-        }
-
-        return in_array((int) $expense->extype, [2, 3], true)
-            ? optional($expense->tech)->fullname ?? '-'
-            : optional($expense->user)->fullname ?? '-';
-    }
-
-    private function departureDate(Approve $approve): string
-    {
-        $expense = $approve->expense;
-        $booking = (int) optional($expense)->extype === 2
-            ? optional($expense)->vbookingdrv
-            : optional($expense)->vbooking;
-
-        if (!$booking || !$booking->departure_date) {
-            return '-';
-        }
-
-        $departure = Carbon::parse($booking->departure_date)->format('d/m/Y');
-        $return = $booking->return_date
-            ? Carbon::parse($booking->return_date)->format('d/m/Y')
-            : null;
-
-        return $return && $return !== $departure
-            ? $departure.' - '.$return
-            : $departure;
     }
 }

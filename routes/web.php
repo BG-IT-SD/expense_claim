@@ -14,6 +14,7 @@ use App\Http\Controllers\Back\FuelPriceController;
 use App\Http\Controllers\Back\GrouppriceController;
 use App\Http\Controllers\Back\GroupspecialController;
 use App\Http\Controllers\Back\HRController;
+use App\Http\Controllers\Back\HRHeadApprovalController;
 use App\Http\Controllers\Back\HRgroupController;
 use App\Http\Controllers\Back\ImportlistController;
 use App\Http\Controllers\Back\MapSettingController;
@@ -118,6 +119,8 @@ Route::group(['middleware' => ['auth', 'remember.login']], function () {
         //หน้าเพิ่มข้อมูล
         Route::get('{id}/create', [ExpenseController::class, 'create'])
             ->name('create');
+        Route::get('{bookid}/reopen', [ExpenseController::class, 'createReopened'])
+            ->whereNumber('bookid')->name('createReopened');
 
         // หน้าเลือกหัวหน้า
         Route::get('/Heademp', [ExpenseController::class, 'Heademp']);
@@ -181,7 +184,7 @@ Route::group(['middleware' => ['auth', 'remember.login']], function () {
             Route::get('/', [TechClaimController::class, 'index'])->name('index');
             Route::get('/{bookid}/{empid}/create', [TechClaimController::class, 'create'])->name('create');
             Route::get('history', [TechClaimController::class, 'history'])->name('history');
-            // Route::post('/', [TechClaimController::class, 'store'])->name('store');
+            Route::post('/', [ExpenseController::class, 'storeTech'])->name('store');
         });
 });
 
@@ -197,6 +200,9 @@ Route::group(['middleware' => ['auth', 'remember.login']], function () {
             Route::get('/', [HRController::class, 'index'])->name('index');
             Route::get('edit/{id}', [HRController::class, 'edit'])->name('edit');
             Route::get('view/{id}/{type}', [HRController::class, 'edit'])->name('view');
+            Route::get('head-approvers', [HRHeadApprovalController::class, 'search'])->name('headApprovers.search');
+            Route::post('view/{expense}/head-approver', [HRHeadApprovalController::class, 'update'])->name('headApprovers.update');
+            Route::post('view/{expense}/head-approver/resend', [HRHeadApprovalController::class, 'resend'])->name('headApprovers.resend');
             Route::get('approved', [HRController::class, 'history'])->name('approved');
             Route::get('grouplist', [HRController::class, 'groupList'])->name('grouplist');
             // เพิ่มเติม: หากมี create, store, update, destroy
@@ -229,6 +235,10 @@ Route::group(['middleware' => ['auth', 'remember.login']], function () {
             Route::get('reporthrover', [ReportHRController::class, 'reportover'])->name('reporthrover');
             Route::get('/reporthr/overdata', [ReportHRController::class, 'overdata'])->name('reporthr.overdata');
             Route::get('/reporthr/overexport', [ReportHRController::class, 'overexport'])->name('reporthr.overexport');
+            Route::post('/reporthr/reopen', [ReportHRController::class, 'reopen'])
+                ->middleware('check.module.access:HR,Admin|SuperAdmin')->name('reporthr.reopen');
+            Route::delete('/reporthr/reopen', [ReportHRController::class, 'revokeReopen'])
+                ->middleware('check.module.access:HR,Admin|SuperAdmin')->name('reporthr.revokeReopen');
 
             // export
             Route::get('/reporthr/export', [ReportHRController::class, 'export'])->name('reporthr.export');

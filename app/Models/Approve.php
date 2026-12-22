@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Auth;
 
 class Approve extends Model
 {
+    public const STATUS_REASSIGNED = -1;
+
     protected $table = 'approve';
 
     protected $fillable = [
@@ -31,6 +33,23 @@ class Approve extends Model
     public function expense()
     {
         return $this->belongsTo(Expense::class, 'exid', 'id');
+    }
+
+    public function isSingleHeadApproval(): bool
+    {
+        return (int) $this->typeapprove === 1 && $this->exgroup === null;
+    }
+
+    public function isPendingHeadFor(Expense $expense): bool
+    {
+        return $this->isSingleHeadApproval()
+            && (string) $this->exid === (string) $expense->id
+            && (int) $this->statusapprove === 0
+            && (int) $this->status === 1
+            && (int) $this->deleted === 0
+            && (int) $expense->status === 1
+            && (int) $expense->deleted === 0
+            && $expense->exgroup === null;
     }
 
     public function CreatedBy()

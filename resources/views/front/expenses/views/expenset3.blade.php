@@ -341,11 +341,55 @@
                                     <div class="timestamp">
                                         {{ \Carbon\Carbon::parse($item->updated_at)->format('d/m/Y H:i') }}
                                     </div>
+                                    @if (($pendingHead ?? null)?->id === $item->id)
+                                        <div class="d-flex flex-wrap justify-content-center gap-2 mt-2">
+                                            <button type="button" class="btn btn-sm btn-outline-primary"
+                                                data-bs-toggle="modal" data-bs-target="#change-head-approver">
+                                                เปลี่ยนผู้อนุมัติ
+                                            </button>
+                                            @if ((string) $pendingHead->emailstatus === '0')
+                                                <button type="submit" class="btn btn-sm btn-outline-secondary"
+                                                    form="resend-head-approval">
+                                                    ส่งอีเมลอีกครั้ง
+                                                </button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </div>
                             @endforeach
                         </div>
 
-
+                        @if (($headApprovalHistory ?? null)?->isNotEmpty())
+                            <details class="mt-3 border-top pt-3">
+                                <summary class="fw-semibold text-primary">
+                                    ดูประวัติการเปลี่ยนผู้อนุมัติ ({{ $headApprovalHistory->count() }})
+                                </summary>
+                                <div class="table-responsive mt-2">
+                                    <table class="table table-sm align-middle mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">วันเวลา</th>
+                                                <th scope="col">ผู้อนุมัติเดิม</th>
+                                                <th scope="col">ผู้อนุมัติใหม่</th>
+                                                <th scope="col">เหตุผลที่เปลี่ยน</th>
+                                                <th scope="col">ผู้ทำรายการ</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach ($headApprovalHistory as $change)
+                                                <tr>
+                                                    <td class="text-nowrap">{{ $change->created_at?->format('d/m/Y H:i') ?? '-' }}</td>
+                                                    <td>{{ data_get($change->json, 'previous.approvename') ?: (data_get($change->json, 'previous.empid') ?: '-') }}</td>
+                                                    <td>{{ data_get($change->json, 'current.approvename') ?: (data_get($change->json, 'current.empid') ?: '-') }}</td>
+                                                    <td class="text-break">{{ data_get($change->json, 'reason') ?: '-' }}</td>
+                                                    <td>{{ $change->user_name ?: '-' }}</td>
+                                                </tr>
+                                            @endforeach
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </details>
+                        @endif
                     </div>
                 </div>
             </div>

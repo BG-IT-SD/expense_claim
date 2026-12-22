@@ -2,6 +2,9 @@
 @section('content')
 {{-- @dd($userModuleRoles) --}}
     <div class="container-xxl flex-grow-1 container-p-y">
+        @if (session('error'))
+            <div class="alert alert-danger" role="alert">{{ session('error') }}</div>
+        @endif
         {{-- Search --}}
         <div class="row">
             <!-- Basic Layout -->
@@ -81,7 +84,7 @@
         <div class="row">
             <div class="col-12 mb-4">
                 <div class="card">
-                    <h5 class="card-header"><i class="mdi mdi-view-list"></i> รายการเบิก (ตั้งแต่วันเดินทาง ไม่เกิน 7 วัน)</h5>
+                    <h5 class="card-header"><i class="mdi mdi-view-list"></i> รายการเบิก</h5>
                     <div class="table-responsive text-nowrap">
                         <table class="table" id="ExpenseList">
                             <thead class="table-dark">
@@ -97,10 +100,11 @@
                                 </tr>
                             </thead>
                             <tbody class="table-border-bottom-0">
-                                @foreach ($booking as $booking)
+                                @foreach ($bookings as $booking)
                                     @php
                                         $expense = optional($booking->expense);
                                         $approve = optional($expense->latestApprove);
+                                        $grant = $grants->get($booking->id);
                                     @endphp
                                     <tr>
                                         <td>{{ $expense->prefix . $expense->id }}</td>
@@ -127,6 +131,10 @@
                                             {{-- เบิกได้ภายใน 7 วันหลังการเดินทาง --}}
                                             @if (!is_null($expense->id))
                                                 <a href="{{ route('Expense.show', $expense->id) }}" class="btn btn-sm btn-info" ><span class="mdi mdi-eye-arrow-right-outline"></span> View</a>
+                                            @elseif ($grant)
+                                                <a href="{{ route('Expense.createReopened', $booking->id) }}" class="btn btn-sm btn-primary">ทำเบิก</a>
+                                                <span class="badge bg-label-info">HR เปิดสิทธิ์แล้ว</span>
+                                                <small class="d-block mt-1">ส่งได้ถึง {{ $grant->expires_at->subDay()->format('d/m/Y') }}</small>
                                             @else
                                                 <button class="btn btn-sm btn-primary"
                                                     onclick="window.location.href='{{ route('Expense.create', $booking->id) }}'"><span

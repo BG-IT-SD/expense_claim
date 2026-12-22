@@ -58,7 +58,7 @@
                         </div>
                     </div>
                     <div class="bs-stepper-content">
-                        <form id="expensefrm" method="POST" enctype="multipart/form-data">
+                        <form id="expensefrm" method="POST" action="{{ route('TechClaim.store') }}" enctype="multipart/form-data">
                             @csrf
                             {{-- hidden --}}
                             <input type="hidden" name="page_mode" id="page_mode" value="{{ $isView ?? 99 }}">
@@ -234,7 +234,7 @@
     <script src="{{ asset('template/assets/js/form-wizard-validation.js') }}"></script>
 
     <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/expense.js']) }}"></script>
-    <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/multi-step.js']) }}"></script>
+    <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/multi-step.js', 'v' => filemtime(storage_path('app/private/js/expense/multi-step.js'))]) }}"></script>
 
     @if ($booking->type_reserve == 4)
         @if (config('services.map_provider', 'google') === 'open')

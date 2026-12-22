@@ -31,6 +31,12 @@ class ApproveController extends Controller
         $nextfullname = '';
 
         $approve = Approve::with('expense')->findOrFail($id);
+        if ($approve->isSingleHeadApproval()) {
+            abort_unless((string) Auth::user()?->empid === (string) $approve->empid, 403);
+            if ((int) $approve->statusapprove === Approve::STATUS_REASSIGNED) {
+                return view('approve.approve_expired');
+            }
+        }
         // if (!Auth::check() && session('approve_access') != $id) {
         //     abort(403, 'Unauthorized');
         // }
@@ -104,6 +110,15 @@ class ApproveController extends Controller
     public function confirm(Request $request, $id)
     {
         $approve = Approve::findOrFail($id);
+        if ($approve->isSingleHeadApproval()) {
+            abort_unless((string) $request->user()?->empid === (string) $approve->empid, 403);
+            if ((int) $approve->statusapprove === Approve::STATUS_REASSIGNED) {
+                return back()->with([
+                    'message' => 'รายการนี้เปลี่ยนผู้อนุมัติแล้ว',
+                    'class' => 'error',
+                ]);
+            }
+        }
         $action = $request->input('action');
         $reason = $request->input('reason');
         $typeapprove = $request->input('typeapprove');
@@ -137,7 +152,30 @@ class ApproveController extends Controller
 
         $approve->statusapprove = $request->action === 'approve' ? 1 : 2;
         $approve->remark = $reason; // หรือ reject_reason
-        $approve->save();
+        if ($approve->isSingleHeadApproval()) {
+            $updated = Approve::query()
+                ->whereKey($approve->id)
+                ->where('empid', $request->user()->empid)
+                ->where('login_token', $approve->login_token)
+                ->where('token_expires_at', '>=', now())
+                ->where('statusapprove', 0)
+                ->where('status', 1)
+                ->where('deleted', 0)
+                ->update([
+                    'statusapprove' => $approve->statusapprove,
+                    'remark' => $reason,
+                    'modified_by' => $request->user()->id,
+                ]);
+
+            if ($updated !== 1) {
+                return back()->with([
+                    'message' => 'รายการอนุมัติมีการเปลี่ยนแปลง กรุณาเปิดลิงก์อนุมัติล่าสุด',
+                    'class' => 'error',
+                ]);
+            }
+        } else {
+            $approve->save();
+        }
 
         // ✅ ส่งเมลเฉพาะกรณี reject
         if ($request->action === 'reject') {

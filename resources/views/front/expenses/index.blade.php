@@ -58,13 +58,20 @@
                         </div>
                     </div>
                     <div class="bs-stepper-content">
-                        <form id="expensefrm" method="POST" enctype="multipart/form-data">
+                        <form id="expensefrm" method="POST" action="{{ route('Expense.store') }}" enctype="multipart/form-data">
                             @csrf
                             {{-- hidden --}}
                             <input type="hidden" name="page_mode" id="page_mode" value="{{ $isView ?? 99 }}">
                             <input type="hidden" name="extype" value="{{ $typegroup }}">
                             <input type="hidden" name="bookid" value="{{ $booking->id }}">
                             <input type="hidden" name="empid" value="{{ $empid }}">
+                            @if ($grant)
+                                <input type="hidden" name="reopen_id" value="{{ $grant->id }}">
+                                <div class="alert alert-info">HR เปิดสิทธิ์ให้ส่งเบิกได้ถึง {{ $grant->expires_at->subDay()->format('d/m/Y') }}</div>
+                            @endif
+                            @if ($rejectedExpense)
+                                <input type="hidden" name="rejected_expense_id" value="{{ $rejectedExpense->id }}">
+                            @endif
                             <input type="hidden" name="passengertype" value="{{ $passengertype }}">
                             <input type="hidden" name="locationbu" value="{{ $booking->locationbu }}">
                             <input type="hidden" name="locationid" value="{{ $booking->locationid }}">
@@ -228,7 +235,7 @@
     <script src="{{ asset('template/assets/js/form-wizard-validation.js') }}"></script>
     {{-- <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/map.js']) }}"></script> --}}
     <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/expense.js']) }}"></script>
-    <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/multi-step.js']) }}"></script>
+    <script src="{{ URL::signedRoute('secure.js', ['filename' => 'js/expense/multi-step.js', 'v' => filemtime(storage_path('app/private/js/expense/multi-step.js'))]) }}"></script>
 
     @if ($booking->type_reserve == 4)
         @if (config('services.map_provider', 'google') === 'open')

@@ -50,7 +50,6 @@ class HeadApprovedController extends Controller
         $empid = Auth::user()->empid;
         $now = now();
         $ids = $request->approve_id;
-        $types = $request->typeapprove;
         $nextEmpIds = $request->nextempid ?? [];
         $nextEmails = $request->nextemail ?? [];
         $nextFullnames = $request->nextfullname ?? [];
@@ -61,10 +60,18 @@ class HeadApprovedController extends Controller
         $approveempid = Auth::user()->empid;
         $departuredate = $request->departuredate ?? [];
 
+        $skippedReassignedHead = false;
         DB::beginTransaction();
         try {
             foreach ($ids as $index => $approveId) {
-                $approve = Approve::find($approveId);
+                $approve = Approve::query()->lockForUpdate()->find($approveId);
+                if ($approve?->isSingleHeadApproval()
+                    && ((int) $approve->statusapprove === Approve::STATUS_REASSIGNED
+                        || (string) $approve->empid !== (string) $empid)) {
+                    $skippedReassignedHead = true;
+                    continue;
+                }
+
                 if (!$approve || $approve->statusapprove != 0) {
                     continue;
                 }
@@ -77,7 +84,7 @@ class HeadApprovedController extends Controller
                 $approve->save();
 
                 // ถ้าอนุมัติ และเป็น type 2 สร้าง step ถัดไป type 1
-                if ($action === 'approve' && isset($types[$index]) && $types[$index] == 2) {
+                if ($action === 'approve' && (int) $approve->typeapprove === 2) {
 
                     $nextempid = $nextEmpIds[$index] ?? null;
                     $nextemail = $nextEmails[$index] ?? null;
@@ -124,6 +131,13 @@ class HeadApprovedController extends Controller
             }
 
             DB::commit();
+            if ($skippedReassignedHead) {
+                return back()->with([
+                    'message' => 'ข้ามรายการที่เปลี่ยนผู้อนุมัติแล้ว กรุณาตรวจสอบรายการล่าสุด',
+                    'class' => 'warning',
+                ]);
+            }
+
             return back()->with(['message' => 'บันทึกผลอนุมัติเรียบร้อย', 'class' => 'success']);
         } catch (\Exception $e) {
             DB::rollBack();
